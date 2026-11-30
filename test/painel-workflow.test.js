@@ -1,6 +1,18 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),w=require('../src/painel/workflow'),automatic=require('../src/painel/automatic');
 const base=[{key:'xml',label:'XML',statusColumn:'status_xml'},{key:'pdf',label:'PDF',statusColumn:'status_pdf'}];
 const input={base,statuses:[{mes_ref:'2026-08',status_xml:'Liberado para baixar',status_pdf:'Em andamento'}],custom:[],types:[{id:1,label:'Distribuição',mes_ref:'2026-09'},{id:2,label:'Global',mes_ref:null},{id:3,label:'Futuro',mes_ref:'2026-11'}],hidden:['2026-09_pdf']};
+test('consulta de vencimentos aplica vigência na competência da referência, inclusive na virada do ano',async()=>{
+ for(const date of ['2026-11-25','2026-12-01','2027-01-01']){
+  let consulted=false;
+  await w.dueToday({query:async(sql,args)=>{
+   consulted=true;
+   assert.match(sql,/COALESCE\(r\.vigorar_a_partir, '2026-01'\) <= \$1/);
+   assert.deepEqual(args,[date.slice(0,7),date]);
+   return {rows:[]};
+  }},date);
+  assert.ok(consulted);
+ }
+});
 test('contabilização começa em agosto e só acrescenta outubro após virar o mês',()=>{assert.deepEqual(w.closedMonths('2026-10-26'),['2026-08','2026-09']);assert.deepEqual(w.closedMonths('2026-11-01'),['2026-08','2026-09','2026-10']);assert.deepEqual(w.closedMonths('2026-08-31'),[]);assert.deepEqual(w.closedMonths('2027-01-01').slice(-2),['2026-11','2026-12']);});
 test('fechamento persiste até liberação, incluindo tipos sem arquivos e meses não visitados',()=>{
  const rows=w.closingRecords(input,'2026-10-26');assert.equal(rows.length,5);assert.ok(rows.some(r=>r.month==='2026-08'&&r.label.includes('Em andamento')));assert.ok(rows.some(r=>r.label.includes('Distribuição')));assert.ok(!rows.some(r=>r.key==='fechamento:2026-08:xml'));assert.ok(!rows.some(r=>r.key==='fechamento:2026-09:pdf'));assert.ok(!rows.some(r=>r.label.includes('Futuro')));

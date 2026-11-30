@@ -26,6 +26,7 @@ async function dueToday(pool,date=today()){
  const effectiveDay="LEAST(COALESCE(NULLIF(regexp_replace(COALESCE(r.dia_vencimento::text,''),'[^0-9]','','g'),'')::int,EXTRACT(DAY FROM r.data_vencimento)::int),EXTRACT(DAY FROM (date_trunc('month',$2::date)+INTERVAL '1 month - 1 day'))::int)";
  const result=await pool.query(`SELECT r.valor_estimado,sm.valor_estimado AS valor_estimado_mes,sm.valor_estimado_editado,historico.valor_historico,${effectiveDay}<EXTRACT(DAY FROM $2::date)::int AS atrasada FROM rotina_despesas r LEFT JOIN rotina_despesas_status_mensal sm ON sm.rotina_id=r.id AND sm.mes_ano=$1 ${historicoEstimativaSql}
  WHERE COALESCE(sm.ativo,r.ativo,true)=true
+ AND COALESCE(r.vigorar_a_partir, '2026-01') <= $1
  AND UPPER(translate(COALESCE(sm.status_pagto,'A_PAGAR'),'ÁÀÂÃÉÈÊÍÌÎÓÒÔÕÚÙÛÇáàâãéèêíìîóòôõúùûç ','AAAAEEEIIIOOOOUUUCaaaaeeeiiioooouuuc_')) NOT IN ('PAGO','DOP','NAO_TEM','NAOTEM')
  AND COALESCE(NULLIF(regexp_replace(COALESCE(r.dia_vencimento::text,''),'[^0-9]','','g'),'')::int,EXTRACT(DAY FROM r.data_vencimento)::int) IS NOT NULL
  AND ${effectiveDay}<=EXTRACT(DAY FROM $2::date)::int`,[date.slice(0,7),date]);
