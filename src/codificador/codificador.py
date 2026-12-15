@@ -639,6 +639,29 @@ def localizar_penkal(paginas, indices) -> tuple[list[ItemPdf], list[str]]:
     faltantes: list[str] = []
     for pagina in paginas:
         words = pagina["words"]
+        # Novo DANFE: código e classificação tributária na linha abaixo da
+        # descrição. Use a própria linha como âncora, inclusive em outras páginas.
+        linhas_classificacao = []
+        for linha in agrupar_linhas(words):
+            texto = " ".join(w["text"] for w in linha)
+            codigo = re.search(r"\[C[oó]d\.?\s+(\d+)\]", texto, re.IGNORECASE)
+            classificacao = re.search(r"\[cClassTrib?\s+\d+\]", texto, re.IGNORECASE)
+            if codigo and classificacao:
+                linhas_classificacao.append((linha, codigo.group(1)))
+        if linhas_classificacao:
+            for linha, codigo in linhas_classificacao:
+                produto = buscar_produto(codigo, texto_bloco(linha), indices)
+                if not produto:
+                    faltantes.append(codigo)
+                    continue
+                inicio = next(i for i, w in enumerate(linha) if "cclasstri" in w["text"].lower())
+                fim = next(w for w in linha[inicio:] if "]" in w["text"])
+                anotacoes.append(ItemPdf(
+                    codigo, produto.sku, None, None, None, pagina["page"],
+                    fim["x1"] + 6, pagina["height"] - fim["bottom"] + 1,
+                    texto_bloco(linha), "apos_classificacao",
+                ))
+            continue
         min_top = 180 if pagina["page"] > 1 else 250
         codigos = sorted(
             [w for w in words if re.fullmatch(r"\d{4,8}", w["text"]) and 20 <= w["x0"] <= 90 and w["top"] > min_top],
@@ -865,7 +888,8 @@ def overlay_pdf(input_pdf: Path, output_pdf: Path, paginas, anotacoes: list[Item
     reader = PdfReader(str(input_pdf))
     writer = PdfWriter()
     for idx, page in enumerate(reader.pages, 1):
-        page.transfer_rotation_to_content()
+        if page.rotation:
+            page.transfer_rotation_to_content()
         itens = por_pagina.get(idx, [])
         if itens:
             info = paginas[idx - 1]

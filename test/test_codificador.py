@@ -81,6 +81,35 @@ class CpadTest(unittest.TestCase):
             self.assertLess(baseline, top + 22.3)
 
 
+class NfPenkalTest(unittest.TestCase):
+    def test_novo_layout_ancora_classificacao_e_preserva_faltantes(self):
+        def linha(codigo, top):
+            dados = [("[Cód", 31, 44), (codigo + "]", 46, 64),
+                     ("[NCM", 66, 81), ("49019900]", 83, 111),
+                     ("[cClassTrib", 113, 143), ("410008]", 145, 166)]
+            return [dict(text=t, x0=x, x1=fim, top=top, bottom=top+6)
+                    for t, x, fim in dados]
+        paginas = [dict(page=n, height=792, words=linha("30313", top)
+                        + linha("35163", top+23)) for n, top in [(1, 528), (2, 150)]]
+        indices = construir_indices([Produto("Penkal", "30313", "", "L1294", "", "")])
+        itens, faltantes = localizar_anotacoes(paginas, indices, "penkal", "nf")
+        self.assertEqual(faltantes, ["35163", "35163"])
+        self.assertEqual([i.pagina for i in itens], [1, 2])
+        for item, top in zip(itens, [528, 150]):
+            self.assertEqual((item.codigo, item.sku), ("30313", "L1294"))
+            self.assertEqual(item.x, 172)
+            self.assertEqual(item.y, 792-top-6+1)
+            self.assertEqual(item.posicao, "apos_classificacao")
+
+    def test_layout_antigo_continua_na_margem(self):
+        pagina = dict(page=1, height=842, words=[
+            dict(text="30313", x0=25, x1=45, top=500, bottom=507)])
+        indices = construir_indices([Produto("Penkal", "30313", "", "L1294", "", "")])
+        itens, faltantes = localizar_anotacoes([pagina], indices, "penkal", "nf")
+        self.assertEqual(faltantes, [])
+        self.assertEqual(itens[0].posicao, "margem_esquerda")
+
+
 class OrcamentoPenkalTest(unittest.TestCase):
     def extrair(self, deslocamento=0):
         words = []
