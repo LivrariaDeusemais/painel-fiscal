@@ -1655,7 +1655,9 @@ function renderPlennaTecExportarExcelV2Assets() {
         if (window.__plennatecExportarExcelV2Ready) return;
         window.__plennatecExportarExcelV2Ready = true;
 
+        var exportacaoEmAndamento = false;
         function limparTravamentoExportacao(){
+          if (!exportacaoEmAndamento) return;
           try {
             document.body.classList.add('plennatec-export-cleaning');
 
@@ -1679,7 +1681,6 @@ function renderPlennaTecExportarExcelV2Assets() {
             seletores.forEach(function(sel){
               document.querySelectorAll(sel).forEach(function(el){
                 try {
-                  var txt = (el.innerText || '').toLowerCase();
                   var cls = (el.className || '').toString().toLowerCase();
 
                   if (
@@ -1716,14 +1717,6 @@ function renderPlennaTecExportarExcelV2Assets() {
               document.documentElement.classList.remove(c);
             });
 
-            // Remove blur aplicado diretamente em cards/containers.
-            document.querySelectorAll('body *').forEach(function(el){
-              try {
-                var filter = (el.style && el.style.filter) || '';
-                if (filter.indexOf('blur') >= 0) el.style.filter = '';
-                if (el.style && el.style.pointerEvents === 'none') el.style.pointerEvents = '';
-              } catch(e) {}
-            });
 
           } catch(e) {}
         }
@@ -1782,6 +1775,7 @@ function renderPlennaTecExportarExcelV2Assets() {
                 setTimeout(limparTravamentoExportacao, 100);
               };
 
+              exportacaoEmAndamento = true;
               iframe.src = url;
 
               // Limpeza em várias janelas de tempo, pois o browser pode abrir o download depois.
@@ -1790,7 +1784,7 @@ function renderPlennaTecExportarExcelV2Assets() {
               setTimeout(limparTravamentoExportacao, 600);
               setTimeout(limparTravamentoExportacao, 1200);
               setTimeout(limparTravamentoExportacao, 2500);
-              setTimeout(limparTravamentoExportacao, 5000);
+              setTimeout(function(){ limparTravamentoExportacao(); exportacaoEmAndamento = false; }, 5000);
             }, true);
           } catch(e) {}
         }
@@ -20014,7 +20008,13 @@ router.get('/lancamentos', protegerRota, async (req, res) => {
       data_fim = ''
     } = req.query;
 
-    const categoriasResult = await pool.query(`
+    const parcial = req.query.parcial === 'linhas';
+    const deslocamento = Number(req.query.inicio || 0);
+    if (!Number.isSafeInteger(deslocamento) || deslocamento < 0) {
+      return res.status(400).json({ erro: 'Página inválida.' });
+    }
+    const tamanhoPagina = 35;
+    const categoriasPromise = parcial ? { rows: [] } : pool.query(`
       SELECT c.id, c.nome, c.categoria_pai_id, p.nome AS categoria_pai_nome
       FROM categorias c
       LEFT JOIN categorias p ON p.id = c.categoria_pai_id
@@ -20023,7 +20023,6 @@ router.get('/lancamentos', protegerRota, async (req, res) => {
         c.categoria_pai_id NULLS FIRST,
         c.nome
     `);
-    const categorias = categoriasResult.rows;
 
     let where = [];
     let values = [];
@@ -20063,7 +20062,7 @@ router.get('/lancamentos', protegerRota, async (req, res) => {
 
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
-    const result = await pool.query(
+    const resultPromise = pool.query(
       `
       SELECT
         l.id,
@@ -20082,11 +20081,12 @@ router.get('/lancamentos', protegerRota, async (req, res) => {
       LEFT JOIN categorias c ON c.id = l.categoria_id
       ${whereSql}
       ORDER BY l.data_despesa DESC NULLS LAST, l.id DESC
+      LIMIT $${values.length + 1} OFFSET $${values.length + 2}
       `,
-      values
+      [...values, tamanhoPagina + 1, parcial ? deslocamento : 0]
     );
 
-    const resumoResult = await pool.query(
+    const resumoPromise = parcial ? { rows: [] } : pool.query(
       `
       SELECT
         COUNT(*)::int AS total_itens,
@@ -20097,11 +20097,15 @@ router.get('/lancamentos', protegerRota, async (req, res) => {
       values
     );
 
+    const [categoriasResult, result, resumoResult] = await Promise.all([categoriasPromise, resultPromise, resumoPromise]);
+    const categorias = categoriasResult.rows;
+    const temMais = result.rows.length > tamanhoPagina;
+    const paginaLinhas = result.rows.slice(0, tamanhoPagina);
     const totalItens = resumoResult.rows[0]?.total_itens || 0;
     const valorTotal = resumoResult.rows[0]?.valor_total || 0;
 
     let linhas = '';
-    result.rows.forEach(l => {
+    paginaLinhas.forEach(l => {
 const nomePagamento = (l.tipo_pagamento || 'SemPagamento')
   .toString()
   .trim()
@@ -20132,30 +20136,30 @@ const nomeBaseDownload = `${nomePagamento}-${nomeFornecedor}-${nomeCategoria}-${
 
       const pdfHtml = l.anexo_pdf
   ? `
-    <a class="icon-btn" title="Ver PDF" href="/uploads/${l.anexo_pdf}" target="_blank">👁</a>
-    <a class="icon-btn" title="Baixar PDF" href="/uploads/${l.anexo_pdf}" download="${nomeBaseDownload}.pdf">⬇</a>
+    <a class="icon-btn" title="Ver PDF" href="/uploads/${escapeHtmlGlobal(l.anexo_pdf)}" target="_blank">👁</a>
+    <a class="icon-btn" title="Baixar PDF" href="/uploads/${escapeHtmlGlobal(l.anexo_pdf)}" download="${escapeHtmlGlobal(nomeBaseDownload)}.pdf">⬇</a>
   `
   : '<span style="color:#9ca3af;">-</span>';
 
       const xmlHtml = l.anexo_xml
   ? `
-    <a class="icon-btn" title="Ver XML" href="/uploads/${l.anexo_xml}" target="_blank">👁</a>
-    <a class="icon-btn" title="Baixar XML" href="/uploads/${l.anexo_xml}" download="${nomeBaseDownload}.xml">⬇</a>
+    <a class="icon-btn" title="Ver XML" href="/uploads/${escapeHtmlGlobal(l.anexo_xml)}" target="_blank">👁</a>
+    <a class="icon-btn" title="Baixar XML" href="/uploads/${escapeHtmlGlobal(l.anexo_xml)}" download="${escapeHtmlGlobal(nomeBaseDownload)}.xml">⬇</a>
   `
   : '<span style="color:#9ca3af;">-</span>';
 
       linhas += `
         <tr class="data-row">
           <td class="col-id sticky-id">${l.id}</td>
-          <td>${l.tipo_documento || ''}</td>
-          <td>${l.numero_documento || ''}</td>
+          <td>${escapeHtmlGlobal(l.tipo_documento || '')}</td>
+          <td>${escapeHtmlGlobal(l.numero_documento || '')}</td>
           <td>${l.data_despesa ? new Date(l.data_despesa).toLocaleDateString('pt-BR') : ''}</td>
-          <td>${l.fornecedor || ''}</td>
-          <td class="col-cnpj">${l.cnpj_cpf || ''}</td>
-          <td class="col-codpag">${l.codigo_pagamento || ''}</td>
+          <td>${escapeHtmlGlobal(l.fornecedor || '')}</td>
+          <td class="col-cnpj">${escapeHtmlGlobal(l.cnpj_cpf || '')}</td>
+          <td class="col-codpag">${escapeHtmlGlobal(l.codigo_pagamento || '')}</td>
           <td class="col-valor">${formatMoneyBR(l.valor || 0)}</td>
-          <td class="col-pagamento">${l.tipo_pagamento || ''}</td>
-          <td class="col-categoria">${l.categoria || ''}</td>
+          <td class="col-pagamento">${escapeHtmlGlobal(l.tipo_pagamento || '')}</td>
+          <td class="col-categoria">${escapeHtmlGlobal(l.categoria || '')}</td>
           <td class="col-pdf">${pdfHtml}</td>
           <td class="col-xml">${xmlHtml}</td>
           <td class="actions-cell sticky-actions">
@@ -20167,6 +20171,8 @@ const nomeBaseDownload = `${nomePagamento}-${nomeFornecedor}-${nomeCategoria}-${
         </tr>
       `;
     });
+
+    if (parcial) return res.json({ linhas, temMais, proximo: deslocamento + paginaLinhas.length });
 
     let optionsCategorias = '<option value="">Todas as categorias</option>';
     categorias.forEach(cat => {
@@ -21136,11 +21142,11 @@ body.dm-global-page form[action="/lancamentos"] .filter-buttons a {
                     <th class="sticky-actions">Ações</th>
                   </tr>
                 </thead>
-                <tbody id="mlLancamentosBody">
+                <tbody id="mlLancamentosBody" data-total="${totalItens}" data-next="${paginaLinhas.length}" data-more="${temMais}">
                   ${linhas || '<tr class="data-row"><td colspan="13">Nenhum lançamento encontrado.</td></tr>'}
                 </tbody>
               </table>
-              <div class="ml-load-more" id="mlLoadMore"><span class="ml-spinner"></span> Carregando mais lançamentos...</div>
+              <div class="ml-load-more" id="mlLoadMore"><button type="button" id="mlLoadMoreButton" ${temMais ? '' : 'hidden'}>Carregar mais lançamentos</button><span id="mlLoadMoreStatus" role="status"></span></div>
             </div>
           </div>
         </div>
@@ -21151,7 +21157,14 @@ body.dm-global-page form[action="/lancamentos"] .filter-buttons a {
             painel.style.display = painel.style.display === 'none' ? 'flex' : 'none';
           }
 
+          const preferenciasColunas = {};
+          function aplicarPreferenciasColunas(root) {
+            Object.entries(preferenciasColunas).forEach(([nome, mostrar]) => {
+              root.querySelectorAll('.' + nome).forEach(el => { el.style.display = mostrar ? '' : 'none'; });
+            });
+          }
           function aplicarColuna(nomeColuna, mostrar) {
+            preferenciasColunas[nomeColuna] = mostrar;
             document.querySelectorAll('.' + nomeColuna).forEach(el => {
               el.style.display = mostrar ? '' : 'none';
             });
@@ -21199,40 +21212,51 @@ body.dm-global-page form[action="/lancamentos"] .filter-buttons a {
 
           function inicializarTabelaMercadoLivre() {
             const table = document.querySelector('.ml-table');
-            const rows = Array.from(document.querySelectorAll('#mlLancamentosBody tr.data-row'));
+            const body = document.getElementById('mlLancamentosBody');
             const counter = document.getElementById('mlTableCounter');
             const loader = document.getElementById('mlLoadMore');
-            const pageSize = 35;
-            let visible = 0;
+            const button = document.getElementById('mlLoadMoreButton');
+            const status = document.getElementById('mlLoadMoreStatus');
+            let visible = Number(body.dataset.next);
             let loading = false;
+            let more = body.dataset.more === 'true';
             let fixedHeaderTable = null;
 
             function atualizarContador() {
-              if (!counter) return;
-              const total = rows.length;
-              const exibidos = Math.min(visible, total);
-              counter.textContent = total ? 'Exibindo ' + exibidos + ' de ' + total + ' lançamentos' : 'Nenhum lançamento encontrado';
+              counter.textContent = 'Exibindo ' + visible + ' de ' + body.dataset.total + ' lançamentos';
+              button.hidden = !more;
+              loader.classList.toggle('active', more);
             }
 
-            function carregarMais() {
-              if (loading) return;
-              if (visible >= rows.length) {
-                if (loader) loader.classList.remove('active');
-                atualizarContador();
-                return;
-              }
+            async function carregarMais() {
+              if (loading || !more) return;
               loading = true;
-              if (loader && visible > 0) loader.classList.add('active');
-              setTimeout(function () {
-                const proximo = Math.min(visible + pageSize, rows.length);
-                for (let i = visible; i < proximo; i++) rows[i].style.display = '';
-                visible = proximo;
-                loading = false;
-                if (loader) loader.classList.toggle('active', visible < rows.length);
+              button.disabled = true;
+              status.textContent = ' Carregando…';
+              try {
+                const url = new URL(window.location.href);
+                url.searchParams.set('parcial', 'linhas');
+                url.searchParams.set('inicio', String(visible));
+                const response = await fetch(url, { headers: { Accept: 'application/json' } });
+                if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) throw Error();
+                const data = await response.json();
+                const template = document.createElement('template');
+                template.innerHTML = data.linhas;
+                aplicarPreferenciasColunas(template.content);
+                body.appendChild(template.content);
+                visible = data.proximo;
+                more = data.temMais;
+                status.textContent = '';
                 atualizarContador();
                 sincronizarHeaderFixo();
-              }, visible === 0 ? 0 : 220);
+              } catch (error) {
+                status.textContent = ' Não foi possível carregar. Clique para tentar novamente.';
+              } finally {
+                loading = false;
+                button.disabled = false;
+              }
             }
+            button.addEventListener('click', carregarMais);
 
             function criarHeaderFixo() {
               if (!table || !table.tHead) return;
@@ -21245,7 +21269,15 @@ body.dm-global-page form[action="/lancamentos"] .filter-buttons a {
               window.mlLancamentosSyncHeader = sincronizarHeaderFixo;
             }
 
+            let headerFrame = null;
             function sincronizarHeaderFixo() {
+              if (headerFrame !== null) return;
+              headerFrame = requestAnimationFrame(function() {
+                headerFrame = null;
+                atualizarHeaderFixo();
+              });
+            }
+            function atualizarHeaderFixo() {
               if (!table || !table.tHead || !fixedHeaderTable) return;
               const tableRect = table.getBoundingClientRect();
               const originalThs = Array.from(table.tHead.querySelectorAll('th'));
@@ -21258,28 +21290,27 @@ body.dm-global-page form[action="/lancamentos"] .filter-buttons a {
                 return;
               }
 
+              const medidas = originalThs.map(th => ({
+                visible: window.getComputedStyle(th).display !== 'none' && th.offsetWidth > 0,
+                width: th.getBoundingClientRect().width
+              }));
               fixedHeaderTable.style.left = tableRect.left + 'px';
               fixedHeaderTable.style.width = tableRect.width + 'px';
-
-              originalThs.forEach(function (th, index) {
+              medidas.forEach(function(medida, index) {
                 const clone = clonedThs[index];
                 if (!clone) return;
-                const style = window.getComputedStyle(th);
-                const visivel = style.display !== 'none' && th.offsetWidth > 0;
-                clone.style.display = visivel ? '' : 'none';
-                if (visivel) {
-                  const width = th.getBoundingClientRect().width;
-                  clone.style.width = width + 'px';
-                  clone.style.minWidth = width + 'px';
-                  clone.style.maxWidth = width + 'px';
+                clone.style.display = medida.visible ? '' : 'none';
+                if (medida.visible) {
+                  clone.style.width = medida.width + 'px';
+                  clone.style.minWidth = medida.width + 'px';
+                  clone.style.maxWidth = medida.width + 'px';
                 }
               });
 
               fixedHeaderTable.classList.add('is-visible');
             }
 
-            rows.forEach(function (row) { row.style.display = 'none'; });
-            carregarMais();
+            atualizarContador();
             criarHeaderFixo();
             sincronizarHeaderFixo();
 
@@ -21300,7 +21331,7 @@ body.dm-global-page form[action="/lancamentos"] .filter-buttons a {
           function inicializarLoadingSkeleton() {
             const overlay = document.getElementById('mlSkeletonOverlay');
             const mostrar = function () { if (overlay) overlay.style.display = 'flex'; };
-            document.querySelectorAll('form').forEach(function (form) { form.addEventListener('submit', mostrar); });
+            document.addEventListener('submit', function(event) { if (!event.defaultPrevented) mostrar(); });
             document.querySelectorAll('a[href^="/lancamentos"], a[href^="/exportar-excel"], a[href^="/editar/"], a[href="/novo"]').forEach(function (link) {
               link.addEventListener('click', function () { if (!link.target || link.target === '_self') mostrar(); });
             });
