@@ -19,7 +19,7 @@ function appFor(rows,queries){
   const end=source.indexOf("router.get('/exportar-excel'",start);
   const protection=source.slice(source.indexOf('function protegerRota('),source.indexOf('\nfunction somenteAdmin('));
   const helper=source.slice(source.indexOf('function comprovantesCategoriaFilter('),start);
-  vm.runInNewContext(protection+helper+source.slice(start,end),{router:app,pool,
+  vm.runInNewContext(protection+helper+source.slice(start,end),{router:app,pool,comprovantesNavigation:require('../src/services/comprovantes-navigation'),
     renderGlobalHeader:()=>'',formatMoneyBR:v=>String(v),escapeHtmlGlobal:v=>String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;')});
   return app;
 }
@@ -33,11 +33,17 @@ test('Comprovantes limita HTML inicial, mantém totais/filtros e entrega página
   assert.equal((html.match(/<tr class="data-row">/g)||[]).length,35);
   assert.match(html,/data-total="1134" data-next="35" data-more="true"/);
   assert.match(html,/Fornecedor &lt;teste>/);
+  const editUrl = html.match(/title="Editar" href="([^"]+)"/)[1];
+  const filters = new URL(editUrl, base).searchParams.get('retorno_filtros');
+  assert.equal(new URLSearchParams(filters).get('fornecedor'), 'Teste');
+  assert.equal(new URLSearchParams(filters).get('data_inicio'), '2026-01-01');
   for(const [,script] of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g))new vm.Script(script);
   const initialQueries=queries.length;
   const page=await (await fetch(base+url+'&parcial=linhas&inicio=35')).json();
   assert.equal((page.linhas.match(/<tr class="data-row">/g)||[]).length,35);
   assert.equal(page.proximo,70);assert.equal(page.temMais,true);
+  const nextEdit = page.linhas.match(/title="Editar" href="([^"]+)"/)[1];
+  assert.equal(new URL(nextEdit, base).searchParams.get('retorno_filtros'), filters);
   assert.match(page.linhas,/>1099<\/td>/);assert.doesNotMatch(page.linhas,/>1134<\/td>/);
   assert.equal(queries.length-initialQueries,1,'páginas seguintes não repetem categorias/totais');
   assert.deepEqual(Array.from(queries.at(-1).args),['%Teste%','5','2026-01-01',36,35]);

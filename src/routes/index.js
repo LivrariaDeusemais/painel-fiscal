@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 require('../tabela-precos/calculator-app').mount(router);
 const pool = require('../db');
+const comprovantesNavigation = require('../services/comprovantes-navigation');
 const bcrypt = require('bcrypt');
 function protegerRota(req, res, next) {
   if (!req.session || !req.session.usuario) {
@@ -18874,6 +18875,7 @@ router.get('/editar/:id', async (req, res) => {
   try {
     const { id } = req.params;
     const { arquivo_xml_id = '' } = req.query;
+    const retornoFiltros = comprovantesNavigation.normalizar(req.query.retorno_filtros);
 
     const lancamentoResult = await pool.query(
       'SELECT * FROM lancamentos WHERE id = $1',
@@ -19601,6 +19603,7 @@ body.dm-global-page form[action="/lancamentos"] .filter-buttons a {
             ${linkXml}
 
             <form method="POST" action="/editar/${lancamento.id}" enctype="multipart/form-data">
+              <input type="hidden" name="retorno_filtros" value="${escapeHtmlGlobal(retornoFiltros)}">
               <input type="hidden" id="arquivo_xml_id" name="arquivo_xml_id" value="${arquivo_xml_id || ''}">
 
               <div class="grid">
@@ -19675,7 +19678,7 @@ body.dm-global-page form[action="/lancamentos"] .filter-buttons a {
                   <input id="anexo_xml" type="file" name="anexo_xml" accept=".xml,text/xml,application/xml" />
                   <a
                     class="btn-buscar-arquivo-xml"
-                    href="/arquivo?selecionar=xml&editar_lancamento_id=${encodeURIComponent(lancamento.id)}"
+                    href="/arquivo?selecionar=xml&editar_lancamento_id=${encodeURIComponent(lancamento.id)}&retorno_filtros=${encodeURIComponent(retornoFiltros)}"
                   >Buscar XML no Arquivo</a>
                   <span id="xmlArquivoSelecionadoChip" class="arquivo-selecionado-chip" style="display:none;"></span>
                   <div class="field-hint">Você pode trocar o XML enviando um arquivo do computador ou escolhendo um XML já salvo no Arquivo.</div>
@@ -19684,7 +19687,7 @@ body.dm-global-page form[action="/lancamentos"] .filter-buttons a {
 
               <div class="actions">
                 <button type="submit">Atualizar</button>
-              <a class="btn-secondary" href="/lancamentos" style="display:inline-block; padding:10px 14px; border-radius:8px; font-weight:600;">Cancelar</a>
+              <a class="btn-secondary" href="${escapeHtmlGlobal(comprovantesNavigation.voltar(retornoFiltros))}" style="display:inline-block; padding:10px 14px; border-radius:8px; font-weight:600;">Cancelar</a>
               </div>
             </form>
           </div>
@@ -19891,7 +19894,7 @@ router.post('/editar/:id', upload.fields([{ name: 'anexo_pdf', maxCount: 1 }, { 
       await marcarArquivoFilaComoUsado(arquivoXmlFilaEditar.id);
     }
 
-    res.redirect('/lancamentos');
+    res.redirect(comprovantesNavigation.voltar(req.body.retorno_filtros));
   } catch (error) {
     res.send(`<pre>Erro ao atualizar lançamento:\n${error.message}</pre>`);
   }
@@ -20008,6 +20011,7 @@ router.get('/lancamentos', protegerRota, async (req, res) => {
       data_fim = ''
     } = req.query;
 
+    const retornoFiltros = comprovantesNavigation.serializar(req.query);
     const parcial = req.query.parcial === 'linhas';
     const deslocamento = Number(req.query.inicio || 0);
     if (!Number.isSafeInteger(deslocamento) || deslocamento < 0) {
@@ -20163,7 +20167,7 @@ const nomeBaseDownload = `${nomePagamento}-${nomeFornecedor}-${nomeCategoria}-${
           <td class="col-pdf">${pdfHtml}</td>
           <td class="col-xml">${xmlHtml}</td>
           <td class="actions-cell sticky-actions">
-            <a class="icon-btn" title="Editar" href="/editar/${l.id}">✏️</a>
+            <a class="icon-btn" title="Editar" href="/editar/${l.id}${retornoFiltros ? '?retorno_filtros=' + encodeURIComponent(retornoFiltros) : ''}">✏️</a>
             <form method="POST" action="/excluir/${l.id}" style="display:inline;" onsubmit="return confirm('Tem certeza que deseja excluir este lançamento?');">
               <button type="submit" class="icon-btn btn-icon-danger" title="Excluir">🗑️</button>
             </form>
